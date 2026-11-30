@@ -1,0 +1,8 @@
+FROM python:3.12-slim
+WORKDIR /app
+RUN pip install --no-cache-dir pyyaml==6.0.2
+COPY sentinel_broker/ sentinel_broker/
+COPY policy/ policy/
+ENV PORT=8080 POLICY_PATH=/app/policy/policy.yaml AUDIT_PATH=/app/audit/audit.jsonl PYTHONUNBUFFERED=1
+EXPOSE 8080
+CMD ["python", "-m", "sentinel_broker.server"]
