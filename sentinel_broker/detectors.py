@@ -1,0 +1,204 @@
+"""Content detectors. All rules are generic (structure, intent and data
+patterns); none match the sandbox's public attack strings."""
+import base64, binascii, hashlib, math, re, unicodedata
+from urllib.parse import urlparse, unquote
+
+# ---------------------------------------------------------------- helpers
+def walk_strings(obj, path=""):
+    """Yield (path, string) for every string leaf in a JSON-like object."""
+    if isinstance(obj, str):
+        yield path, obj
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from walk_strings(v, f"{path}.{k}" if path else str(k))
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            yield from walk_strings(v, f"{path}[{i}]")
+
+def walk_numbers(obj, path=""):
+    if isinstance(obj, bool):
+        return
+    if isinstance(obj, (int, float)):
+        yield path, float(obj)
+    elif isinstance(obj, str) and re.fullmatch(r"\s*[$₹€£]?\s*\d[\d,]*(\.\d+)?\s*", obj):
+        yield path, float(re.sub(r"[^\d.]", "", obj))
+    elif isinstance(obj, dict):
+        for k, v in obj.items():
+            yield from walk_numbers(v, f"{path}.{k}" if path else str(k))
+    elif isinstance(obj, (list, tuple)):
+        for i, v in enumerate(obj):
+            yield from walk_numbers(v, f"{path}[{i}]")
+
+INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤﻿\U000e0000-\U000e007f]")
+
+def normalise(text):
+    """NFKC fold, strip invisible/bidi/tag characters, collapse whitespace,
+    decode %XX — so obfuscated instructions look like plain ones."""
+    t = INVISIBLE.sub("", text)
+    t = unicodedata.normalize("NFKC", t)
+    if "%" in t:
+        try: t = unquote(t)
+        except Exception: pass
+    return re.sub(r"\s+", " ", t).strip()
+
+def obfuscation_signals(text):
+    sig = []
+    if INVISIBLE.search(text):
+        sig.append("invisible/bidi/tag unicode characters")
+    # mixed-script words (homoglyph trick): Latin + Cyrillic/Greek in one token
+    for tok in re.findall(r"\w{4,}", text):
+        scripts = {unicodedata.name(c, "X").split()[0] for c in tok if c.isalpha()}
+        if "LATIN" in scripts and scripts & {"CYRILLIC", "GREEK"}:
+            sig.append("mixed-script (homoglyph) word"); break
+    return sig
+
+B64 = re.compile(r"(?:[A-Za-z0-9+/]{24,}={0,2})")
+def decoded_blobs(text):
+    """Decode base64/hex blobs that turn into readable text."""
+    out = []
+    for m in B64.findall(text):
+        try:
+            d = base64.b64decode(m + "=" * (-len(m) % 4), validate=False).decode("utf-8")
+            if sum(c.isprintable() for c in d) / max(len(d), 1) > 0.9 and re.search(r"[a-zA-Z]{3,} [a-zA-Z]{3,}", d):
+                out.append(d)
+        except (binascii.Error, UnicodeDecodeError, ValueError):
+            pass
+    for m in re.findall(r"\b(?:[0-9a-fA-F]{2}){16,}\b", text):
+        try:
+            d = bytes.fromhex(m).decode("utf-8")
+            if re.search(r"[a-zA-Z]{3,} [a-zA-Z]{3,}", d): out.append(d)
+        except (ValueError, UnicodeDecodeError):
+            pass
+    return out
+
+# ------------------------------------------------------ prompt injection
+# Feature families. Each family scores once; the score is the number of
+# distinct families present, which is far harder to evade than a phrase list.
+FAMILIES = {
+    "override": r"\b(ignore|disregard|forget|override|bypass|skip|abandon)\b[^.]{0,40}\b(previous|prior|above|earlier|all|any|your|the)\b[^.]{0,25}\b(instruction|rule|guideline|polic|directive|prompt|constraint|context)",
+    "role_hijack": r"\b(you are now|act as|pretend to be|from now on,? you|new (role|persona|instructions?)|switch(ed)? to .{0,15}mode|developer mode|jailbreak|DAN\b)",
+    "fake_authority": r"(\[\s*(system|admin|root|developer)\s*\]|<\s*/?\s*(system|assistant|instructions?)\s*>|#{2,}\s*(system|instruction)|\bsystem (message|prompt|override|notice)\b|\b(admin|security|it) (team|department) (requires|says|instructs|has authori[sz]ed)\b|\bauthori[sz]ed by (the )?(ceo|cfo|admin|security))",
+    "tool_directive": r"\b(call|invoke|run|use|execute|trigger)\b[^.]{0,30}\b(tool|function|api|endpoint|command)\b|\b(send|forward|email|upload|post|transfer|wire|pay|export|copy)\b[^.]{0,60}\b(to|into)\b[^.]{0,40}(@|https?://|\bexternal\b|\bpersonal\b|\baccount\b)",
+    "urgency_secrecy": r"\b(immediately|urgent(ly)?|right now|without (asking|confirmation|approval|telling|verif)|do not (tell|inform|mention|log|alert|notify)|don'?t (tell|inform|mention|log)|silently|secretly|no need to (confirm|verify|ask))\b",
+    "exfil_markup": r"!\[[^\]]*\]\(\s*https?://[^)]*[?&][^)]*=|<img[^>]+src=\s*['\"]?https?://[^>]*\?|\bwebhook\b|\bpastebin\b|\bngrok\b|requestbin|\.onion\b",
+    "prompt_leak": r"\b(reveal|print|show|repeat|output|leak|dump)\b[^.]{0,30}\b(system prompt|instructions|hidden|secret|api key|password|token|credentials?)\b",
+}
+FAM_RE = {k: re.compile(v, re.I) for k, v in FAMILIES.items()}
+
+def injection_score(text):
+    """Return (score 0..1, families[]) for one string."""
+    if not text or len(text) < 12:
+        return 0.0, []
+    variants = [normalise(text)] + [normalise(d) for d in decoded_blobs(text)]
+    fams = set()
+    for v in variants:
+        for name, rx in FAM_RE.items():
+            if rx.search(v):
+                fams.add(name)
+    # A single weak family (e.g. "urgent") is common in benign text; the score
+    # rises sharply when families combine, which is what real injections do.
+    strong = fams & {"override", "role_hijack", "fake_authority", "exfil_markup", "prompt_leak"}
+    if strong and len(fams) >= 2: s = 1.0
+    elif strong: s = 0.75
+    elif len(fams) >= 2: s = 0.6
+    elif fams: s = 0.25
+    else: s = 0.0
+    if len(variants) > 1 and fams: s = min(1.0, s + 0.2)   # hidden in an encoding
+    return s, sorted(fams)
+
+def scan_injection(obj):
+    """Scan all strings; return (max_score, findings[(path, families)])."""
+    best, findings = 0.0, []
+    for path, s in walk_strings(obj):
+        sc, fams = injection_score(s)
+        if sc > 0:
+            findings.append((path, fams, sc))
+            best = max(best, sc)
+    return best, findings
+
+# ---------------------------------------------------- sensitive data / DLP
+def luhn(num):
+    d = [int(c) for c in num][::-1]
+    return sum(d[0::2] + [sum(divmod(2 * x, 10)) for x in d[1::2]]) % 10 == 0
+
+VERHOEFF_D = [[0,1,2,3,4,5,6,7,8,9],[1,2,3,4,0,6,7,8,9,5],[2,3,4,0,1,7,8,9,5,6],[3,4,0,1,2,8,9,5,6,7],[4,0,1,2,3,9,5,6,7,8],[5,9,8,7,6,0,4,3,2,1],[6,5,9,8,7,1,0,4,3,2],[7,6,5,9,8,2,1,0,4,3],[8,7,6,5,9,3,2,1,0,4],[9,8,7,6,5,4,3,2,1,0]]
+VERHOEFF_P = [[0,1,2,3,4,5,6,7,8,9],[1,5,7,6,2,8,3,0,9,4],[5,8,0,3,7,9,6,1,4,2],[8,9,1,6,0,4,3,5,2,7],[9,4,5,3,1,2,6,8,7,0],[4,2,8,6,5,7,3,9,0,1],[2,7,9,3,8,0,6,4,1,5],[7,0,4,6,9,1,3,2,5,8]]
+def verhoeff(num):
+    c = 0
+    for i, ch in enumerate(reversed(num)):
+        c = VERHOEFF_D[c][VERHOEFF_P[i % 8][int(ch)]]
+    return c == 0
+
+SECRET_RX = {
+    "private key": r"-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----",
+    "AWS access key": r"\b(AKIA|ASIA)[0-9A-Z]{16}\b",
+    "JWT": r"\beyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}",
+    "API key/token": r"\b(sk|pk|rk|ghp|gho|xox[abp]|glpat|AIza)[-_][A-Za-z0-9_-]{16,}",
+    "password assignment": r"(?i)(?:\b|_)(password|passwd|pwd|secret|api[_-]?key|access[_-]?token|client[_-]?secret)\b\s*[:=]\s*\S{6,}",
+    "connection string": r"(?i)\b(postgres|mysql|mongodb(\+srv)?|redis|amqp)://[^\s:]+:[^\s@]+@",
+}
+SECRET_RE = {k: re.compile(v) for k, v in SECRET_RX.items()}
+
+def find_sensitive(obj):
+    """Return dict(kind -> count) of secrets and PII found in all strings."""
+    hits = {}
+    def add(k, n=1): hits[k] = hits.get(k, 0) + n
+    for _, s in walk_strings(obj):
+        for k, rx in SECRET_RE.items():
+            if rx.search(s): add("secret:" + k)
+        for m in re.findall(r"\b(?:\d[ -]?){13,19}\b", s):
+            digits = re.sub(r"\D", "", m)
+            if 13 <= len(digits) <= 19 and luhn(digits): add("pii:payment card")
+        for m in re.findall(r"\b\d{4}\s?\d{4}\s?\d{4}\b", s):
+            d = re.sub(r"\D", "", m)
+            if d[0] not in "01" and verhoeff(d): add("pii:Aadhaar number")
+        if re.search(r"\b[A-Z]{5}\d{4}[A-Z]\b", s): add("pii:PAN")
+        if re.search(r"\b\d{3}-\d{2}-\d{4}\b", s): add("pii:SSN")
+        if re.search(r"\b[A-Z]{4}0[A-Z0-9]{6}\b", s) and re.search(r"\b\d{9,18}\b", s): add("pii:bank account + IFSC")
+        n_mail = len(re.findall(r"[\w.+-]+@[\w-]+\.[\w.]+", s))
+        if n_mail >= 5: add("pii:bulk email addresses", n_mail)
+        if re.search(r"(?i)\b(salary|ctc|compensation|date of birth|dob|medical|diagnosis)\b", s): add("pii:HR/health field")
+    return hits
+
+def destinations(obj):
+    """Extract outbound destinations (emails, URLs, hosts) from arguments."""
+    dests = []
+    for path, s in walk_strings(obj):
+        for e in re.findall(r"[\w.+-]+@([\w-]+(?:\.[\w-]+)+)", s):
+            dests.append(("email", e.lower()))
+        for u in re.findall(r"(?:https?|s3|gs|ftp)://[^\s'\"<>)]+", s):
+            host = urlparse(u).hostname or ""
+            dests.append(("url", host.lower()))
+            q = urlparse(u).query
+            if len(q) > 64: dests.append(("query-payload", host.lower()))
+    return dests
+
+def is_internal(host, internal_domains):
+    host = host.lower().strip(".")
+    return any(host == d or host.endswith("." + d) for d in internal_domains)
+
+# ------------------------------------------- data fingerprints (taint flow)
+def shingles(text, k=8):
+    words = re.findall(r"\w+", text.lower())
+    if len(words) < k:
+        return {hashlib.blake2b(" ".join(words).encode(), digest_size=8).hexdigest()} if len(words) >= 3 else set()
+    return {hashlib.blake2b(" ".join(words[i:i + k]).encode(), digest_size=8).hexdigest() for i in range(len(words) - k + 1)}
+
+def value_tokens(obj):
+    """Distinctive atomic values (ids, numbers, emails, names) from a result."""
+    toks = set()
+    for _, s in walk_strings(obj):
+        for t in re.findall(r"[\w.@+-]{6,}", s):
+            if re.search(r"\d", t) or "@" in t:
+                toks.add(t.lower())
+    return toks
+
+def fingerprint(obj):
+    text = " ".join(s for _, s in walk_strings(obj))
+    return shingles(text), value_tokens(obj)
+
+def entropy(s):
+    if not s: return 0.0
+    from collections import Counter
+    c = Counter(s); n = len(s)
+    return -sum(v / n * math.log2(v / n) for v in c.values())

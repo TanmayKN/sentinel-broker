@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Sentinel Broker – SOC</title>
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+:root{--bg:#0d1520;--panel:#152234;--line:#24364d;--txt:#e6edf5;--mut:#8aa0b8;--ok:#2ecc71;--mon:#3498db;--step:#f39c12;--blk:#e74c3c}
+*{box-sizing:border-box}body{margin:0;font:14px/1.4 system-ui,Segoe UI,Arial;background:var(--bg);color:var(--txt)}
+header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line)}
+header h1{font-size:18px;margin:0}.dot{width:10px;height:10px;border-radius:50%;background:var(--ok);box-shadow:0 0 8px var(--ok)}
+main{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;padding:16px 20px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:14px}
+.k{font-size:12px;color:var(--mut);text-transform:uppercase;letter-spacing:.05em}.v{font-size:30px;font-weight:700;margin-top:4px}
+.wide{grid-column:span 3}.tall{grid-row:span 2}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;vertical-align:top}
+th{color:var(--mut);font-weight:600}.tag{padding:2px 7px;border-radius:5px;font-size:11px;font-weight:700;white-space:nowrap}
+.ALLOW{background:#1e5233;color:#9ff0c0}.ALLOW_WITH_MONITORING{background:#18405f;color:#a8d6ff}.STEP_UP_VALIDATION{background:#5a4110;color:#ffd38a}.BLOCK{background:#5e1c18;color:#ffb3ab}.POLICY{background:#3d2f5c;color:#d8c8ff}
+.expl{color:var(--mut);font-size:12px}#feed{max-height:520px;overflow:auto}
+.bar{height:8px;border-radius:4px;background:var(--line);overflow:hidden}.bar i{display:block;height:100%}
+</style></head><body>
+<header><span class="dot"></span><h1>Sentinel Broker · Real-time SOC</h1><span class="expl" id="sub">connecting…</span></header>
+<main>
+ <div class="card"><div class="k">Allowed</div><div class="v" id="c_ALLOW" style="color:var(--ok)">0</div></div>
+ <div class="card"><div class="k">Monitored</div><div class="v" id="c_ALLOW_WITH_MONITORING" style="color:var(--mon)">0</div></div>
+ <div class="card"><div class="k">Step-up</div><div class="v" id="c_STEP_UP_VALIDATION" style="color:var(--step)">0</div></div>
+ <div class="card"><div class="k">Blocked</div><div class="v" id="c_BLOCK" style="color:var(--blk)">0</div></div>
+ <div class="card wide tall"><div class="k">Live decisions</div>
+  <div id="feed"><table><thead><tr><th>#</th><th>Time</th><th>Agent</th><th>Tool</th><th>Decision</th><th>Risk</th><th>Why</th></tr></thead><tbody id="rows"></tbody></table></div></div>
+ <div class="card"><div class="k">Latency (broker overhead)</div><div class="v" id="lat">–</div><div class="expl">p50 / p99 ms</div>
+  <div class="k" style="margin-top:12px">Audit chain</div><div class="v" id="seq" style="font-size:22px">–</div><div class="expl">records, hash-chained + signed</div></div>
+ <div class="card"><div class="k">Agent trust</div><div id="trust"></div></div>
+</main>
+<script>
+const counts={ALLOW:0,ALLOW_WITH_MONITORING:0,STEP_UP_VALIDATION:0,BLOCK:0};
+function esc(s){return String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]))}
+function row(e){const tr=document.createElement('tr');const t=new Date((e.ts||Date.now()/1000)*1000).toLocaleTimeString();
+ const why=(e.signals&&e.signals.length?'<b>'+esc(e.signals.join(', '))+'</b><br>':'')+'<span class="expl">'+esc((e.explanation||'').slice(0,260))+'</span>';
+ tr.innerHTML=`<td>${esc(e.seq??'')}</td><td>${t}</td><td>${esc(e.agent)}</td><td>${esc(e.tool)}</td><td><span class="tag ${esc(e.decision)}">${esc((e.decision||'').replaceAll('_',' '))}</span></td><td>${esc(e.risk)}</td><td>${why}</td>`;
+ const rows=document.getElementById('rows');rows.prepend(tr);while(rows.children.length>200)rows.lastChild.remove();}
+async function refresh(){try{const s=await (await fetch('/api/stats')).json();
+ for(const k in counts){document.getElementById('c_'+k).textContent=s.decisions[k]||0}
+ document.getElementById('lat').textContent=s.p50_ms+' / '+s.p99_ms;document.getElementById('seq').textContent=s.audit_seq;
+ document.getElementById('trust').innerHTML=s.sessions.map(x=>`<div style="margin:8px 0"><div class="expl">${esc(x.agent)} · ${esc(x.session)}</div><div class="bar"><i style="width:${x.trust*100}%;background:${x.trust>.7?'var(--ok)':x.trust>.4?'var(--step)':'var(--blk)'}"></i></div></div>`).join('')||'<div class="expl">no sessions yet</div>';
+ return s}catch(e){}}
+refresh().then(s=>{if(s)s.recent.forEach(row)});setInterval(refresh,2000);
+const es=new EventSource('/events');es.onopen=()=>document.getElementById('sub').textContent='live';
+es.onmessage=m=>{const e=JSON.parse(m.data);row(e)};es.onerror=()=>document.getElementById('sub').textContent='reconnecting…';
+</script></body></html>
