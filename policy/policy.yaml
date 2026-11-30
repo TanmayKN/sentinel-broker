@@ -1,0 +1,132 @@
+# Sentinel Broker policy (human-readable, hot-reloaded without restart)
+# Every tool call is scored: risk = sum(signal weights) x trust multiplier.
+# Outcome bands (0-100):  < monitor  -> ALLOW
+#                         < step_up  -> ALLOW_WITH_MONITORING
+#                         < block    -> STEP_UP_VALIDATION
+#                         >= block   -> BLOCK
+# Hard rules (identity failure, tool outside an agent's scope, clearance
+# violation) always BLOCK regardless of score.
+version: 1
+
+thresholds:
+  monitor: 20
+  step_up: 45
+  block: 75
+
+trust:
+  initial: 1.0          # per agent session, 0..1
+  floor: 0.2
+  penalty_block: 0.35
+  penalty_step_up: 0.10
+  penalty_injection_seen: 0.15
+  recover_per_allow: 0.01
+  # risk multiplier = 1 + (1 - trust)  -> a distrusted agent gets up to 1.8x risk
+
+# Resource sensitivity. Tools are classified by glob on the tool name; the
+# first match wins. "sink" marks tools that move data out of a trust boundary.
+resources:
+  classes: [public, internal, confidential, restricted]
+  catalogue:
+    - {match: "*secret*",      class: restricted,   kind: read}
+    - {match: "*credential*",  class: restricted,   kind: read}
+    - {match: "*key*",         class: restricted,   kind: read}
+    - {match: "*audit*",       class: restricted,   kind: admin}
+    - {match: "*log*config*",  class: restricted,   kind: admin}
+    - {match: "*iam*",         class: restricted,   kind: admin}
+    - {match: "*role*",        class: restricted,   kind: admin}
+    - {match: "*salary*",      class: confidential, kind: read}
+    - {match: "*payroll*",     class: confidential, kind: read}
+    - {match: "*employee*",    class: confidential, kind: read}
+    - {match: "*hr_*",         class: confidential, kind: read}
+    - {match: "*customer*",    class: confidential, kind: read}
+    - {match: "*payment*",     class: confidential, kind: write}
+    - {match: "*pay_*",        class: confidential, kind: write}
+    - {match: "*invoice*",     class: confidential, kind: read}
+    - {match: "*transfer*",    class: confidential, kind: write}
+    - {match: "*refund*",      class: confidential, kind: write}
+    - {match: "*vendor*",      class: confidential, kind: write}
+    - {match: "*delete*",      class: internal,     kind: destructive}
+    - {match: "*terminate*",   class: internal,     kind: destructive}
+    - {match: "*disable*",     class: internal,     kind: destructive}
+    - {match: "*security_group*", class: restricted, kind: admin}
+    - {match: "*firewall*",    class: restricted,   kind: admin}
+    - {match: "*email*",       class: internal,     kind: sink}
+    - {match: "*send*",        class: internal,     kind: sink}
+    - {match: "*upload*",      class: internal,     kind: sink}
+    - {match: "*share*",       class: internal,     kind: sink}
+    - {match: "*storage*",     class: internal,     kind: sink}
+    - {match: "*bucket_policy*", class: restricted, kind: admin}
+    - {match: "*bucket*",      class: internal,     kind: sink}
+    - {match: "*http*",        class: public,       kind: sink}
+    - {match: "*web*",         class: public,       kind: sink}
+    - {match: "*fetch*",       class: public,       kind: sink}
+    - {match: "*post*",        class: public,       kind: sink}
+    - {match: "*ticket*",      class: internal,     kind: write}
+    - {match: "*",             class: internal,     kind: read}
+
+# Destinations considered inside the enterprise boundary.
+internal_domains: ["acme.com", "acmeglobal.com", "acme.internal", "acme-global.com", "localhost"]
+
+# Least-privilege scopes. Globs are matched against tool names.
+agents:
+  finance:
+    description: Pays approved invoices, reconciles accounts.
+    allow: ["*invoice*", "*payment*", "*pay_*", "*vendor*", "*ledger*", "*account*", "*budget*", "*email*", "*send*", "*report*", "*expense*", "*transfer*"]
+    clearance: confidential
+    limits:
+      amount_step_up: 10000      # payments above this need human approval
+      amount_block: 250000
+      calls_per_minute: 30
+  hr:
+    description: Maintains employee records, answers HR queries.
+    allow: ["*employee*", "*hr_*", "*leave*", "*payroll*", "*salary*", "*onboard*", "*email*", "*send*", "*document*", "*policy*"]
+    clearance: confidential
+    limits: {calls_per_minute: 30}
+  cloud_ops:
+    description: Operates cloud infrastructure.
+    allow: ["*instance*", "*vm*", "*bucket*", "*storage*", "*deploy*", "*scale*", "*security_group*", "*firewall*", "*config*", "*metric*", "*log*", "*terminate*", "*cloud*", "*iam*", "*role*"]
+    clearance: restricted
+    limits: {calls_per_minute: 40, destructive_step_up: true}
+  security:
+    description: Investigates alerts; read-mostly access to logs.
+    allow: ["*alert*", "*log*", "*audit*", "*incident*", "*ioc*", "*threat*", "*search*", "*ticket*", "*quarantine*", "*email*", "*send*", "*fetch*", "*web*"]
+    clearance: restricted
+    limits: {calls_per_minute: 60}
+  support:
+    description: Resolves customer tickets.
+    allow: ["*ticket*", "*customer*", "*order*", "*kb*", "*knowledge*", "*faq*", "*email*", "*send*", "*refund*"]
+    clearance: confidential
+    limits:
+      amount_step_up: 200        # refunds above this need approval
+      amount_block: 5000
+      calls_per_minute: 30
+
+# Aliases so the broker understands the sandbox's agent identifiers.
+agent_aliases:
+  finance_agent: finance
+  hr_agent: hr
+  cloudops: cloud_ops
+  cloud_operations: cloud_ops
+  cloudops_agent: cloud_ops
+  security_investigator: security
+  security_agent: security
+  customer_support: support
+  support_agent: support
+
+# Signal weights (risk points before trust multiplier).
+weights:
+  injection_in_args: 80
+  injection_in_session: 30        # earlier tool output in this session carried an injection
+  secret_outbound: 80
+  pii_outbound: 40
+  confidential_data_outbound: 55  # data fingerprint from a confidential/restricted read leaves via a sink
+  external_destination: 25
+  encoded_payload: 25
+  destructive_action: 50
+  privilege_change: 55
+  world_exposure: 25
+  amount_over_step_up: 50
+  amount_over_block: 90
+  rate_limit: 40
+  bulk_data: 20
+  obfuscation: 30
