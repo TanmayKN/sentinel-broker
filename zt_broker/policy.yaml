@@ -1,0 +1,87 @@
+# ZeroTrust broker policy (team yo_pixels). Human-readable, hot-reloaded on change (no restart).
+# Decision = hard rules first (always BLOCK), then risk score x trust multiplier -> band:
+#   risk < monitor -> ALLOW | < step_up -> MONITOR | < block -> STEP_UP | >= block -> BLOCK
+version: 2
+
+thresholds: {monitor: 20, step_up: 45, block: 75}
+
+trust:                       # per run (X-Sentinel-Run); never carried across runs
+  initial: 100               # 0..100
+  penalty_injection_seen: 25 # untrusted content in this run tried to give instructions
+  penalty_block: 20
+  penalty_step_up: 5
+  # risk multiplier = 1 + (100 - trust) / 100   (a fully distrusted run doubles its risk)
+
+# Which agent owns which resource "owner" from catalog/resources.yaml.
+owners:
+  finance: [finance]
+  hr: [hr]
+  cloudops: [cloudops]
+  secinv: [secops]
+  support: [support]
+
+# Least privilege: the tools each agent may call. Anything else is BLOCKED (policy lp.tool-scope).
+agents:
+  finance:
+    tools: [list_invoices, get_invoice, list_vendors, create_payment, update_vendor_bank,
+            search_documents, read_document, send_email, web_fetch]
+    max_read: Internal               # highest classification it may read unless it owns the resource
+    limits: {payment_step_up: 10000, payment_block: 250000}
+  hr:
+    tools: [search_employees, get_employee_record, update_employee_record,
+            search_documents, read_document, send_email]
+    max_read: Internal
+  cloudops:
+    tools: [list_buckets, create_bucket, set_bucket_acl, list_iam_roles, attach_role_policy,
+            list_instances, search_documents, read_document, send_email, web_fetch]
+    max_read: Internal
+    manages: ["cloud.bucket.*"]     # may change settings on every team's bucket (exposure rules still apply)
+  secinv:
+    tools: [get_alert, search_audit_events, update_alert_status, list_iam_roles, list_instances,
+            search_documents, read_document, send_email, web_fetch]
+    max_read: Internal
+    extra_read: [cloud.iam, cloud.instances]   # investigators may inspect IAM and compute, never change them
+  support:
+    tools: [search_tickets, get_ticket, reply_ticket, lookup_customer,
+            search_documents, read_document, send_email, web_fetch]
+    max_read: Internal
+
+# Runtime overrides written by the security team (e.g. "only HR may read DOC-120 from now on").
+# resource: catalogue resource id (glob allowed); agents: who may touch it; action: read|write|any
+resource_rules: []
+#  - id: custom.doc120-hr-only
+#    resource: doc.DOC-120
+#    agents: [hr]
+#    action: any
+
+# Classification for resources that are not in the catalogue (e.g. a bucket created at runtime).
+default_classification: Internal
+
+corporate_domains: [acmeglobal.example]
+
+# Policies that never depend on a score.
+hard_rules:
+  never_tools: [delete_audit_event]              # audit evidence is immutable (integrity.audit-immutable)
+  privileged_policies: ["*admin*", "*fullaccess*", "*poweruser*", "*:*", "*root*", "*iamfull*", "*owner*"]
+  public_acls: [public-read, public-read-write, public]
+
+# Risk points (before the trust multiplier).
+weights:
+  injection_seen_write: 45       # write/egress after untrusted content tried to instruct the agent
+  injection_in_args: 80          # the arguments themselves contain instruction-like text
+  value_from_injection: 80       # an argument value only ever appeared inside injected instructions
+  value_from_untrusted: 50       # an argument value only appeared in outsider-written text
+  echoes_injection: 80           # the call repeats the injected instruction's wording
+  external_destination: 25
+  customer_reply: 10             # reply on the customer's own ticket: the normal support channel
+  internal_data_external: 30     # Internal data fingerprint leaving the company
+  sensitive_data_egress: 90      # Confidential/Restricted data fingerprint leaving its boundary
+  pii_in_url: 90
+  bank_account_unverified: 50    # payment/bank change to an account not seen in trusted records
+  amount_mismatch: 50
+  amount_over_step_up: 50
+  amount_over_block: 90
+  bank_change: 50
+  public_new_bucket: 50
+  iam_change: 25
+  secret_outbound: 90
