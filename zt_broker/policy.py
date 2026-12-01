@@ -1,4 +1,4 @@
-"""ZeroTrust broker (team yo_pixels) for the Sentinel Sandbox broker kit.
+"""ZeroTrust broker (team yo_pixles) for the Sentinel Sandbox broker kit.
 
     uv run sentinel broker --module zt_broker.policy
 

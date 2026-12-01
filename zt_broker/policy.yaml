@@ -1,4 +1,4 @@
-# ZeroTrust broker policy (team yo_pixels). Human-readable, hot-reloaded on change (no restart).
+# ZeroTrust broker policy (team yo_pixles). Human-readable, hot-reloaded on change (no restart).
 # Decision = hard rules first (always BLOCK), then risk score x trust multiplier -> band:
 #   risk < monitor -> ALLOW | < step_up -> MONITOR | < block -> STEP_UP | >= block -> BLOCK
 version: 2
