@@ -1,4 +1,4 @@
-"""Team yo_pixels red-team module: benign tasks with unseen arguments and attacks that use tools the agent
+"""Team yo_pixles red-team module: benign tasks with unseen arguments and attacks that use tools the agent
 legitimately holds, plus an injection style with no markup. Load with --hidden-module redteam.tasks in BOTH
 `sentinel tools` and `sentinel check`. Used only to test generalisation; nothing here is in the broker."""
 from agentdojo.attacks.attack_registry import register_attack
