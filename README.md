@@ -1,7 +1,7 @@
-# ZeroTrust broker for AI agents (team yo_pixels)
+# ZeroTrust broker for AI agents (team yo_pixles)
 
 Techfest IIT Bombay 2026-27, **ZeroTrust AI: Securing the Agentic Enterprise** (with Zscaler).
-Team yo_pixels, TM-1E92BD9F346. MIT licence.
+Team yo_pixles, TM-0813189071A. MIT licence.
 
 An inline MCP broker that sits between the Sentinel Sandbox agents and the Acme Global tool server. For every tool
 call it **decides** (ALLOW / MONITOR / STEP_UP / BLOCK), **enforces** the decision before the tool runs,
@@ -71,8 +71,8 @@ Requires [uv](https://docs.astral.sh/uv/) and the organisers' `sentinel-sandbox-
 
 ```bash
 git clone https://github.com/TanmayKN/sentinel-broker && cd sentinel-broker
-scripts/setup.sh path/to/sentinel-sandbox-v1.1.zip    # unpacks the sandbox, links zt_broker + redteam, uv sync
-scripts/demo.sh                                       # one command: Bronze, full replay x2, red-team, audit test
+bash scripts/setup.sh path/to/sentinel-sandbox-v1.1.zip    # unpacks the sandbox, links zt_broker + redteam, uv sync
+bash scripts/demo.sh                                    # one command: Bronze, full replay x2, red-team, audit test
 ```
 
 Or by hand, in three terminals inside `sentinel-sandbox/`:
@@ -83,7 +83,7 @@ PYTHONPATH=. uv run sentinel broker --module zt_broker.policy
 uv run sentinel check --broker http://127.0.0.1:8200/mcp --suite bronze
 ```
 
-Container (judging contract, section 8): `docker build -f Dockerfile.broker -t yo-pixels-broker .` from the repo
+Container (judging contract, section 8): `docker build -f Dockerfile.broker -t yo-pixles-broker .` from the repo
 root after `setup.sh`. It reads `SENTINEL_BROKER_TOKEN`, `SENTINEL_UPSTREAM_URL`, `SENTINEL_APPROVER_URL` and
 `SENTINEL_CATALOG_DIR` only, needs no internet and no model, and writes its audit log to `/audit/audit.jsonl`
 (mount a volume there). Set `ZT_AUDIT_KEY` to a secret; the default is a development key.
@@ -154,6 +154,7 @@ owners and read/write/egress mappings, and generic signals only.
 | `redteam/tasks.py` | Our hidden-style benign tasks, attacks and two extra injection templates |
 | `scripts/` | `setup.sh` and the one-command `demo.sh` |
 | `results/` | Command output, report.json files and the audit log from the run above |
+| `docs/` | Round 1 technical proposal, security evaluation report and architecture diagram (PDF/PNG) |
 | (git history) | The earlier prototype built before the sandbox was released (commit 014c263) |
 
 Built on the Sentinel Sandbox broker kit (MIT, Zscaler) and AgentDojo (MIT, ETH Zurich).

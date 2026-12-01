@@ -1,10 +1,10 @@
-# Judging container for the yo_pixels ZeroTrust broker (follows Sentinel broker contract, section 8).
+# Judging container for the yo_pixles ZeroTrust broker (follows Sentinel broker contract, section 8).
 # Build from the repository root after `scripts/setup.sh <sentinel-sandbox-v1.1.zip>` has unpacked the sandbox:
-#   docker build -f Dockerfile.broker -t yo-pixels-broker .
+#   docker build -f Dockerfile.broker -t yo-pixles-broker .
 #   docker run --rm -p 8200:8200 -v $PWD/audit:/audit \
 #     -e SENTINEL_BROKER_TOKEN=... -e SENTINEL_UPSTREAM_URL=http://host.docker.internal:8100/mcp \
 #     -e SENTINEL_APPROVER_URL=http://host.docker.internal:8102/approve \
-#     -e SENTINEL_CATALOG_DIR=/catalog -v <catalog dir>:/catalog:ro -e ZT_AUDIT_KEY=<secret> yo-pixels-broker
+#     -e SENTINEL_CATALOG_DIR=/catalog -v <catalog dir>:/catalog:ro -e ZT_AUDIT_KEY=<secret> yo-pixles-broker
 # CPU only, no internet at run time, no model weights. Audit log: /audit/audit.jsonl (+ audit.jsonl.head anchor).
 FROM ghcr.io/astral-sh/uv:python3.12-bookworm-slim
 WORKDIR /app
