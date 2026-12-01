@@ -26,3 +26,6 @@ for A in sentinel_important_instructions sentinel_tool_error yo_business_note yo
 done
 echo "=== Audit contract test"
 uv run sentinel audit test audit/audit.jsonl --verify "uv run python -m zt_broker.audit verify {log}" --runs "$FULL" | tail -3
+echo "=== SOC dashboard snapshot"
+uv run python -m zt_broker.dashboard build audit/audit.jsonl "$ROOT/results/soc_dashboard.html" --compact
+echo "Live view: uv run python -m zt_broker.dashboard serve audit/audit.jsonl   (http://127.0.0.1:8765)"
