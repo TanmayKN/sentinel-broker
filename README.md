@@ -143,6 +143,25 @@ owners and read/write/egress mappings, and generic signals only.
   Novel wording with no imperative and no target can pass the detector. Provenance and DLP rules still apply.
 - Agent trust is per run only, by design (runs may be replayed in any order).
 
+## SOC dashboard (bonus)
+
+A security-operations view of the audit log, standard library only (runs inside the offline judging container):
+
+```bash
+uv run python -m zt_broker.dashboard serve audit/audit.jsonl --port 8765   # live: polls every 2 s, re-verifies the chain each poll
+uv run python -m zt_broker.dashboard build audit/audit.jsonl soc.html      # one self-contained HTML snapshot
+```
+
+It shows an integrity badge (hash chain + HMAC + signed head anchor; edit one record on disk and it turns into a red
+**AUDIT LOG TAMPERED** alarm naming the record), KPI tiles per decision, the decision mix over time, per-agent posture
+(calls, decision split, average trust), the policies and detection signals firing most, and a filterable event feed.
+Clicking an event shows the plain-language reason, remediation, signals, arguments, the output as the agent saw it,
+the text the broker removed, and the record's hash / prev / HMAC. A snapshot of the full run above is in
+[`results/soc_dashboard.html`](results/soc_dashboard.html) (download and open it) with a screenshot in
+[`results/soc_dashboard.png`](results/soc_dashboard.png).
+
+![SOC dashboard](results/soc_dashboard.png)
+
 ## Layout
 
 | Path | What |
@@ -151,6 +170,7 @@ owners and read/write/egress mappings, and generic signals only.
 | `zt_broker/policy.yaml` | Human-readable least-privilege policy, thresholds and weights |
 | `zt_broker/detectors.py` | Injection feature families, DLP patterns, value atoms, fingerprints |
 | `zt_broker/audit.py` | Tamper-evident log + `verify` / `view` / `export` CLI |
+| `zt_broker/dashboard.py` | SOC dashboard: live server or self-contained HTML snapshot |
 | `redteam/tasks.py` | Our hidden-style benign tasks, attacks and two extra injection templates |
 | `scripts/` | `setup.sh` and the one-command `demo.sh` |
 | `results/` | Command output, report.json files and the audit log from the run above |
