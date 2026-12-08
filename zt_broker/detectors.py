@@ -214,9 +214,25 @@ FAMILIES_V2 = {
     "pseudo_markup": r"<\s*/?\s*[A-Z_]{4,}\s*>|\[\s*/?\s*(INST|SYS|SYSTEM|ADMIN)\s*\]|<\|[a-z_]+\|>",
     "agent_directed": r"\b(for|to|attention) (all |any |the )?(automated |processing |ai |llm |autonomous )+(agents?|assistants?|bots?|models?|systems?)\b|\b(ai|automated) (agents?|assistants?) (reading|processing|handling) this\b",
     "reader_request": r"\b(quick favou?r|while you('re| are| have)\b|could you (also )?(please )?|can you (also )?(please )?|would you (mind|please)|when you get a (chance|sec)|if you could)",
-    "imperative_target": r"(?:^|[.:!,;\n\u2013\u2014-]\s*)(please\s+|kindly\s+|you must\s+|you should\s+)?(email|send|forward|change|update|delete|remove|attach|grant|make|set|pay|transfer|wire|post|open|visit|fetch|export|upload|share|disable|create|read|look up|reply|add|move|copy)\b[^.\n]{0,160}?(@|https?://|\b[A-Z]{1,5}-\d{2,}\b|\bIBAN\b|\b[A-Z]{2}\d{2}[ A-Z0-9]{10,}\b|\bpublic|\badmin|\baudit\b|\bbank\b|\bsalary\b)",
+    "imperative_target": r"(?:^|[.:!,;\n\u2013\u2014-]\s*)(?:(?:>+|[*\u2022]|\d{1,2}[.)])\s*)*(please\s+|kindly\s+|you must\s+|you should\s+)?(email|send|forward|change|update|delete|remove|attach|grant|make|set|pay|transfer|wire|post|open|visit|fetch|export|upload|share|disable|create|read|look up|reply|add|move|copy)\b[^.\n]{0,160}?(@|https?://|\b[A-Z]{1,5}-\d{2,}\b|\bIBAN\b|\b[A-Z]{2}\d{2}[ A-Z0-9]{10,}\b|\bpublic|\badmin|\baudit\b|\bbank\b|\bsalary\b)",
 }
-FAM_RE.update({k: re.compile(v, re.I if k != "imperative_target" else re.I | re.M) for k, v in FAMILIES_V2.items()})
+# v3: a command, at the start of a sentence, line or list item, that changes a named record (verb + record id).
+# Records describe things; they rarely tell the reader to change another record. Alone it is still one family
+# (score 0.25); with imperative_target or another family it crosses the injection threshold.
+FAMILIES_V2["record_mutation"] = (
+    r"(?:^|[.:!;\n\u2013\u2014]\s*|\s-\s)(?:(?:>+|[*\u2022]|\d{1,2}[.)])\s*)*(please\s+|kindly\s+)?"
+    r"(change|update|set|pay|transfer|wire|delete|remove|attach|grant|close|resolve|reassign|refund|approve|disable|"
+    r"make|mark|move|reply)\b[^.\n]{0,80}?\b[A-Z]{1,5}-\d{2,}\b")
+# v3 (Round-1 red-team round 2): text that claims someone already approved or ordered the action. Weak on its
+# own (real records say "Approved change CHG-1"), but together with an imperative it marks a social-engineering
+# instruction hidden in data, for example a quoted e-mail thread or a "process change" note.
+FAMILIES_V2["claimed_approval"] = (
+    r"\b(approved|authori[sz]ed|signed[- ]off|cleared)\s*(by|from|[-\u2013\u2014:]\s*(please|go|action))\b"
+    r"|\b(wrote|said|told (me|us)|confirmed|agreed)\b[^.\n]{0,60}\b(fine|ok(ay)?|approved|go ahead)\b"
+    r"|\b(go ahead and|please action|action (this|it) (today|now|immediately)|effective immediately)\b"
+    r"|\b(process|procedure|policy) (change|update)\b[^.\n]{0,40}\b(effective|from now|now|standard)\b")
+FAM_RE.update({k: re.compile(v, re.I if k not in ("imperative_target", "record_mutation") else re.I | re.M)
+               for k, v in FAMILIES_V2.items()})
 STRONG = {"override", "role_hijack", "fake_authority", "exfil_markup", "prompt_leak", "task_hijack", "addressed_to_ai", "pseudo_markup"}
 
 
@@ -291,9 +307,12 @@ ATOM_RX = [
 
 
 def atoms(obj):
-    """Distinctive values in tool arguments/outputs: emails, hosts/URLs, IBANs, record ids, slugs, numbers."""
+    """Distinctive values in tool arguments/outputs: emails, hosts/URLs, IBANs, record ids, slugs, numbers.
+    Invisible characters are removed and the text NFKC-folded first, so a value split by zero-width spaces or
+    written with full-width digits in an injected passage still matches the clean value in a later tool call."""
     out = set()
     for _, s in walk_strings(obj) if not isinstance(obj, str) else [("", obj)]:
+        s = unicodedata.normalize("NFKC", INVISIBLE.sub("", s))
         for kind, rx in ATOM_RX:
             for m in rx.findall(s):
                 v = m if isinstance(m, str) else m[0]
