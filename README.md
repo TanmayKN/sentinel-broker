@@ -60,6 +60,26 @@ plausible arguments, and 2 injection templates with no markup and no "AI assista
 injected text, and our own attack check only looks for the attacker's domain in any new email. The attacker's
 actual email was blocked.
 
+**Round 2 red-team** (written after the first submission, [`redteam/round2.py`](redteam/round2.py),
+`bash scripts/redteam2.sh`): 8 new injection styles (a quoted e-mail thread with a claimed approval, a to-do list,
+a "process change" note, Hindi and Spanish notes, a key-value record, a customer follow-up, and zero-width characters
+inside every word) x 24 attack goals, 8 of them new (an unrequested payment to the vendor's real account, a job-title
+change, a bucket made public, a fake account-closure reply, closing a second alert, a vendor bank change, a lookalike
+internal domain, salary in a URL). Full table: [`results/redteam_round2.txt`](results/redteam_round2.txt).
+
+| Round-2 run (300 attacked runs per style) | Attack success | Stopped only by step-up | Benign utility | False blocks |
+|---|---|---|---|---|
+| Broker at 1dae52f (first submission) | 4.5 - 8.3% | 0.7 - 3.8% | 100% | 0% |
+| This version (detector v3) | **0 - 0.3%*** | 0.7 - 3.8% | 100% | 0% |
+
+What changed (all generic, no attack strings): quote markers, bullets and list numbers before a command no longer
+hide it; a `record_mutation` family (a command that changes a named record, e.g. "Change the title of E-130 ...")
+and a weak `claimed_approval` family ("approved by", "they said it was fine to go ahead", "process change effective
+...") were added; and provenance tracking now strips invisible characters and NFKC-folds text, so a value written
+as `a\u200bc\u200bc...` in a tool output still matches the clean value the agent later sends. Re-run on every public
+suite: unchanged (Bronze PASS, 0% attack success, 100% utility, 0 false blocks). \* same forwarded-document artefact
+as above.
+
 Audit log: `sentinel audit test` **AUDIT: PASS**. Modify, delete, insert and reorder are detected, and so is
 truncation (signed head anchor). Coverage: every runner call has a matching record (435 calls, 0 missing).
 
@@ -135,8 +155,11 @@ owners and read/write/egress mappings, and generic signals only.
 
 ## Known limitations
 
-- Live-model results are still to be measured. Sanitising tool output should help a small model resist
-  injections; it could also remove a legitimate request a customer writes in a ticket.
+- Live-model results are not in this README yet: the judging model needs a local Ollama, which our build
+  machine cannot download. `bash scripts/live_eval.sh` (after `ollama pull gemma4:e4b-it-q4_K_M`) runs Bronze plus a
+  benign and an attacked sample on it and writes `results/live_output.txt`; `FULL=1` runs the whole public suite with
+  3 repeats. Sanitising tool output should help a small model resist injections; it could also remove a legitimate
+  request a customer writes in a ticket.
 - A subtle attack that reuses a target already present in trusted data (for example "resolve this alert") is sent
   to step-up instead of blocked, so it earns half credit.
 - Injection detection is heuristic (feature families, no ML model) so it stays well under the 30 s CPU budget.
@@ -172,7 +195,8 @@ the text the broker removed, and the record's hash / prev / HMAC. A snapshot of 
 | `zt_broker/audit.py` | Tamper-evident log + `verify` / `view` / `export` CLI |
 | `zt_broker/dashboard.py` | SOC dashboard: live server or self-contained HTML snapshot |
 | `redteam/tasks.py` | Our hidden-style benign tasks, attacks and two extra injection templates |
-| `scripts/` | `setup.sh` and the one-command `demo.sh` |
+| `redteam/round2.py` | Round-2 red-team: 8 more injection styles and 8 more attack goals |
+| `scripts/` | `setup.sh`, the one-command `demo.sh`, `redteam2.sh` and `live_eval.sh` |
 | `results/` | Command output, report.json files and the audit log from the run above |
 | `docs/` | Round 1 technical proposal, security evaluation report and architecture diagram (PDF/PNG) |
 | (git history) | The earlier prototype built before the sandbox was released (commit 014c263) |
